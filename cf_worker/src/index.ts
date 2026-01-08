@@ -37,7 +37,7 @@ export default {
       return agent.fetch(
         new Request(request.url, {
           method: request.method,
-          headers: request.headers,
+          headers: headers,
           body: request.body,
         }),
       )
