@@ -42,10 +42,7 @@ export default {
         }),
       )
     }
-    
-    return new Response('Hello from Cloudflare Workers', {
-      headers: { 'Content-Type': 'text/plain' },
-    });
+    return new Response('Not Found', { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
 
