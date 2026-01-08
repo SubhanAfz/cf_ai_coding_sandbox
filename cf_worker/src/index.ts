@@ -41,7 +41,7 @@ export default {
           body: request.body,
         }),
       )
-    }
+    } 
     return new Response('Not Found', { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
@@ -95,6 +95,20 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
       return new Response(JSON.stringify(this.state.messages), {
         headers: { 'Content-Type': 'application/json' },
       });
+    } else if (url.pathname === "/agent/setRepository" && request.method === "POST") {
+      const repoURL = request.headers.get('X-Repository');
+      if (repoURL) {
+        this.state.repoURL = repoURL;
+      } else {
+        return new Response('Repository URL not provided', { status: 400 });
+      }
+      
+      try {
+        await this.setupRepository(this.state.sessionId);
+        return new Response('Repository set up successfully', { status: 200 });
+      } catch (error) {
+        return new Response('Failed to set up repository', { status: 500 });
+      }
     }
     
     return new Response('Not Found', { status: 404 });
