@@ -1,4 +1,4 @@
 build:
-	go build -o bin/server ./cmd/main.go
+	go build -o bin/tui ./cmd/main.go
 run:
 	go run ./cmd/main.go

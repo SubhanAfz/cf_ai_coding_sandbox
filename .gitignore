@@ -144,5 +144,6 @@ dist
 .wrangler
 .dev.vars
 sessions.txt
+bin/
 
 # End of https://www.toptal.com/developers/gitignore/api/node
