@@ -89,8 +89,12 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
       
       const body = await request.json() as { message: string };
       const response = await this.handleChatMessage(body.message);
-      this.setState(this.state);
       return response;
+
+    } else if (url.pathname === "/agent/history" && request.method === "GET") {
+      return new Response(JSON.stringify(this.state.messages), {
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
     
     return new Response('Not Found', { status: 404 });
@@ -155,69 +159,112 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
     }
   }
 
-  private async handleChatMessage(message: string): Promise<Response> {
-    try {
-      this.ensureSystemPrompt();
-
-      const userMessage: AgentMessage = {
-        role: 'user',
-        content: message,
-      };
-      
-      await this.addChatMessage(userMessage);
-      
-      if (this.state.messages.length === 0) {
-        throw new Error('Messages array is empty after adding user message');
-      }
-      
-      // OpenAI function calling configuration
-      const tools = [
-        {
-          type: "function" as const,
-          function: {
-            name: "execute_bash_command",
-            description: "Execute a bash command in the secure sandbox environment. Use this to analyze code, run scripts, check file contents, list directories, or perform development tasks.",
-            parameters: {
-              type: "object",
-              properties: {
-                command: {
-                  type: "string",
-                  description: "The bash command to execute (e.g., 'ls -la', 'cat filename.js', 'npm install', 'git status')"
-                }
-              },
-              required: ["command"]
-            }
+  private async retryOpenAICall<T>(
+    callFn: () => Promise<T>,
+    maxRetries: number = 3,
+    baseDelay: number = 1000
+  ): Promise<T> {
+    let lastError: Error;
+    
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        return await callFn();
+      } catch (error) {
+        lastError = error as Error;
+        console.log(`OpenAI call attempt ${attempt}/${maxRetries} failed:`, error);
+        
+        // Check if this is a retryable error
+        if (error instanceof Error && error.message.includes('retryable: true')) {
+          if (attempt < maxRetries) {
+            // Exponential backoff with jitter
+            const delay = baseDelay * Math.pow(2, attempt - 1) + Math.random() * 1000;
+            console.log(`Retrying in ${Math.round(delay)}ms...`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            continue;
           }
         }
-      ];
-
-      let iterations = 0;
-      while (iterations < 30) {
-        const response = await this.client.chat.completions.create({
-          model: "gpt-4o",
-          messages: this.state.messages,
-          tools,
-          tool_choice: "auto"
-        });
-
-        const responseMessage = response.choices[0].message;
-        const continueConversation = await this.handleFunctionCall(responseMessage);
-        if (!continueConversation) {
-          break;
-        }
-        iterations++;
+        
+        // If not retryable or final attempt, throw the error
+        throw error;
       }
-      
-
-      const finalResponseMessage = this.state.messages[this.state.messages.length - 1];
-      return new Response(finalResponseMessage.content, {
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-    } catch (error) {
-      console.error('Error in handleChatMessage:', error);
-      return new Response('Internal server error', { status: 500 });
     }
+    
+    throw lastError!;
+  }
+
+  private async handleChatMessage(message: string): Promise<Response> {
+    this.ensureSystemPrompt();
+
+    const userMessage: AgentMessage = {
+      role: 'user',
+      content: message,
+    };
+    
+    await this.addChatMessage(userMessage);
+    
+    if (this.state.messages.length === 0) {
+      throw new Error('Messages array is empty after adding user message');
+    }
+    
+    // OpenAI function calling configuration
+    const tools = [
+      {
+        type: "function" as const,
+        function: {
+          name: "execute_bash_command",
+          description: "Execute a bash command in the secure sandbox environment. Use this to analyze code, run scripts, check file contents, list directories, or perform development tasks.",
+          parameters: {
+            type: "object",
+            properties: {
+              command: {
+                type: "string",
+                description: "The bash command to execute (e.g., 'ls -la', 'cat filename.js', 'npm install', 'git status')"
+              }
+            },
+            required: ["command"]
+          }
+        }
+      }
+    ];
+
+    let iterations = 0;
+    while (iterations < 30) {
+      let response;
+      try {
+        response = await this.retryOpenAICall(() => 
+          this.client.chat.completions.create({
+            model: "gpt-4o",
+            messages: this.state.messages,
+            tools,
+            tool_choice: "auto"
+          })
+        );
+      } catch (error) {
+        console.error('OpenAI API error:', error);
+        // Add error message to conversation so user knows what happened
+        return new Response("error connecting to openai", {
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const responseMessage = response.choices[0].message;
+      const continueConversation = await this.handleFunctionCall(responseMessage);
+      if (!continueConversation) {
+        // Clean up any temporary tool result messages before ending
+        this.cleanupTemporaryMessages();
+        break;
+      }
+      iterations++;
+    }
+    
+    // Clean up any remaining temporary messages
+    this.cleanupTemporaryMessages();
+    
+
+    const finalResponseMessage = this.state.messages[this.state.messages.length - 1];
+    return new Response(finalResponseMessage.content, {
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
 
@@ -226,51 +273,52 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
 
       // Handle function calls
       if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
-        // Add assistant message with tool calls
-        const assistantMessage: AgentMessage = {
-          role: 'assistant',
-          content: finalContent || ''
-        };
-        await this.addChatMessage(assistantMessage);
-
-        // Execute each function call
+        // Add the assistant's message (if any) before the function calls
+        if (finalContent.trim()) {
+          const assistantMessage: AgentMessage = {
+            role: 'assistant',
+            content: finalContent,
+          };
+          await this.addChatMessage(assistantMessage);
+        }
+        
         for (const toolCall of responseMessage.tool_calls) {
           if (toolCall.type === 'function' && toolCall.function?.name === 'execute_bash_command') {
             const args = JSON.parse(toolCall.function.arguments);
             const result = await this.executeBashCommand(args.command);
             
-            // Format the result for the user
-            let commandOutput = `**Command:** \`${args.command}\`\n\n`;
-            if (result.success) {
-              if (result.output) {
-                commandOutput += `**Output:**\n\`\`\`\n${result.output}\n\`\`\`\n`;
-              }
-              if (result.error) {
-                commandOutput += `**Warnings/Errors:**\n\`\`\`\n${result.error}\n\`\`\`\n`;
-              }
-            } else {
-              commandOutput += `**Error:** ${result.error}\n`;
-            }
-            commandOutput += `**Exit Code:** ${result.exitCode}`;
+            const toolResultMessage: AgentMessage = {
+              role: 'system',
+              content: `[TOOL RESULT] Command "${args.command}" completed:
+Exit Code: ${result.exitCode}
+Success: ${result.success}
+${result.output ? `Output: ${result.output}` : ''}
+${result.error ? `Error: ${result.error}` : ''}
+
+You can now respond to the user or run additional commands if needed.`
+            };
             
-            finalContent += (finalContent ? '\n\n' : '') + commandOutput;
+            this.state.messages.push(toolResultMessage);
           }
         }
+        
+        return true; 
       } else {
-        const finalAssistantMessage: AgentMessage = {
+        const assistantMessage: AgentMessage = {
           role: 'assistant',
           content: finalContent,
         };
-        await this.addChatMessage(finalAssistantMessage);
-        return false; // No function calls, conversation can end
+        await this.addChatMessage(assistantMessage);
+        return false;
       }
-      const finalAssistantMessage: AgentMessage = {
-        role: 'assistant',
-        content: finalContent,
-      };
-      await this.addChatMessage(finalAssistantMessage);
-      return true; // Continue the conversation
+  }
 
+  private cleanupTemporaryMessages() {
+    // Remove any system messages that contain [TOOL RESULT]
+    this.state.messages = this.state.messages.filter(msg => 
+      !(msg.role === 'system' && msg.content.includes('[TOOL RESULT]'))
+    );
+    this.setState(this.state);
   }
 
   private ensureSystemPrompt() {
@@ -280,6 +328,7 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
         content: this.systemPrompt,
       };
       this.state.messages.unshift(systemMessage);
+      this.setState(this.state);
     }
   }
 
@@ -298,5 +347,7 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
         this.state.messages.shift();
       }
     }
+    
+    this.setState(this.state);
   }
 }
