@@ -96,6 +96,11 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
         headers: { 'Content-Type': 'application/json' },
       });
     } else if (url.pathname === "/agent/setRepository" && request.method === "POST") {
+      // Set session ID if not already set
+      if (!this.state.sessionId) {
+        this.state.sessionId = request.headers.get('X-Session-ID') || 'default-session';
+      }
+      
       const repoURL = request.headers.get('X-Repository');
       if (repoURL) {
         this.state.repoURL = repoURL;
@@ -120,7 +125,7 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
     error: string;
     exitCode: number;
   }>{
-    const sandboxId = `sandbox-${this.state.sessionId}`;
+    const sandboxId = `sandbox${this.state.sessionId}`;
     
     try {
       const sandbox = getSandbox(this.env.Sandbox, sandboxId);
@@ -162,7 +167,7 @@ export class CodingAgent extends Agent<Env, CodingAgentState> {
   }
 
   private async setupRepository(sessionID: string): Promise<void> {
-    const sandboxId = `sandbox-${sessionID}`;
+    const sandboxId = `sandbox${sessionID}`;
     try {
       const sandbox = getSandbox(this.env.Sandbox, sandboxId);
       await sandbox.exec(`git clone ${this.state.repoURL} /workspace/repo`);

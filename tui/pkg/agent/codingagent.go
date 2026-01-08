@@ -142,6 +142,7 @@ func (s *CodingAgentCloudFlareSession) setRepositoryForSession() error {
 	if err != nil {
 		return err
 	}
+
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
 		return err

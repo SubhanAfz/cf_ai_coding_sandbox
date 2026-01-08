@@ -1,10 +1,9 @@
 package main
 
-import (
-	"github.com/SubhanAfz/cf_ai_coding_sandbox/tui/pkg/agent"
-)
+import "github.com/SubhanAfz/cf_ai_coding_sandbox/tui/pkg/ui"
+
+const WorkerURL = "http://"
 
 func main() {
-	agent := agent.NewCodingAgentCloudFlare("http://localhost:8787")
-
+	ui.InitializeUI(WorkerURL)
 }
