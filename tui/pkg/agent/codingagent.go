@@ -68,7 +68,6 @@ func (c *CodingAgentCloudFlare) GetSession(sessionID string) (AgentSession, erro
 }
 
 func (s *CodingAgentCloudFlareSession) SendMessage(message string) (string, error) {
-	// Create JSON request body
 	requestBody := map[string]string{
 		"message": message,
 	}
