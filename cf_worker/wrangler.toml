@@ -1,0 +1,25 @@
+name = "cf_worker"
+main = "src/index.ts"
+compatibility_date = "2025-12-13"
+compatibility_flags = ["nodejs_compat"]
+
+# Container configuration
+[[containers]]
+class_name = "Sandbox"
+image = "./Dockerfile"
+
+[[durable_objects.bindings]]
+name = "CodingAgent"
+class_name = "CodingAgent"
+
+[[durable_objects.bindings]]
+name = "Sandbox"
+class_name = "Sandbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CodingAgent"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Sandbox"]
